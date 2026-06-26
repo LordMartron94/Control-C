@@ -1,0 +1,21 @@
+entity control {
+    kind = "lib"
+
+    use c_static_library {
+        params {
+            SOURCE_FILES = [
+                glob("src", include="**/*.c", recursive=true),
+            ]
+            OUT_NAME = "control"
+            CPPFLAGS = [ "-I.", "-Isrc" ]
+            COMPILER_FLAGS = LIBRARY_COMPILER_FLAGS
+        }
+    }
+
+    interface {
+        INCLUDE_PATHS = [ rel(".") ]
+        LDFLAGS = [ "-lcontrol" ]
+    }
+
+    deps = [ "//libs/nexus:nexus" ]
+}
