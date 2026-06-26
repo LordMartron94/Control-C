@@ -97,6 +97,10 @@ typedef void CCommandExecuteFunc(void *user_data, const char *input_line);
 
 /*
 CCommand describes a user-registered REPL command.
+
+name, description, and aliases may point at caller-owned memory only until
+control_repl_command_register returns. Registration copies alias strings into
+REPL-owned storage.
 */
 typedef struct CCommand {
   const char *name;
@@ -141,6 +145,7 @@ extern void control_repl_destroy(CRepl *repl);
 control_repl_command_register adds a command to a REPL.
 
 Commands are matched by name or alias against the first whitespace-delimited token of user input.
+Alias strings are copied into REPL-owned storage and remain valid for the lifetime of repl.
 */
 extern void control_repl_command_register(CRepl *repl, CCommand command);
 

@@ -6,6 +6,76 @@
 
 static volatile sig_atomic_t s_control_repl_interrupt_requested = 0;
 
+static void control_repl_stored_command_aliases_free(CReplStoredCommand *stored_command) {
+  uint8 alias_index;
+
+  if (stored_command == NULL || stored_command->alias_storage == NULL) {
+    return;
+  }
+
+  for (alias_index = 0; alias_index < stored_command->alias_storage_count; alias_index++) {
+    if (stored_command->alias_storage[alias_index] != NULL) {
+      free(stored_command->alias_storage[alias_index]);
+      stored_command->alias_storage[alias_index] = NULL;
+    }
+  }
+
+  free(stored_command->alias_storage);
+  stored_command->alias_storage       = NULL;
+  stored_command->alias_storage_count = 0;
+  stored_command->command.aliases     = NULL;
+  stored_command->command.alias_count = 0;
+}
+
+static boolean control_repl_stored_command_aliases_store(CReplStoredCommand *stored_command, const CCommand *source_command) {
+  uint8 alias_index;
+
+  if (stored_command == NULL || source_command == NULL) {
+    return FALSE;
+  }
+
+  stored_command->command             = *source_command;
+  stored_command->alias_storage       = NULL;
+  stored_command->alias_storage_count = 0;
+  stored_command->command.aliases     = NULL;
+  stored_command->command.alias_count  = 0;
+
+  if (source_command->aliases == NULL || source_command->alias_count == 0) {
+    return TRUE;
+  }
+
+  stored_command->alias_storage = (char **)calloc((size_t)source_command->alias_count, sizeof(char *));
+  if (stored_command->alias_storage == NULL) {
+    return FALSE;
+  }
+
+  for (alias_index = 0; alias_index < source_command->alias_count; alias_index++) {
+    const char *alias_text;
+    uint_large  alias_length;
+    char       *alias_copy;
+
+    alias_text = source_command->aliases[alias_index];
+    if (alias_text == NULL) {
+      continue;
+    }
+
+    alias_length = nexus_strings_string_length(alias_text) + 1;
+    alias_copy   = (char *)malloc(alias_length);
+    if (alias_copy == NULL) {
+      control_repl_stored_command_aliases_free(stored_command);
+      return FALSE;
+    }
+
+    nexus_strings_string_copy(alias_copy, alias_length, alias_text);
+    stored_command->alias_storage[alias_index] = alias_copy;
+  }
+
+  stored_command->alias_storage_count = source_command->alias_count;
+  stored_command->command.aliases     = stored_command->alias_storage;
+  stored_command->command.alias_count = source_command->alias_count;
+  return TRUE;
+}
+
 static void control_repl_on_sigint(int signal_number) {
   if (s_control_repl_interrupt_requested != 0) {
     (void)signal(SIGINT, SIG_DFL);
@@ -126,8 +196,8 @@ static void control_repl_builtin_help_execute(void *user_data, const char *input
 
   (void)nexus_stdio_stdout_write_formatted("%sAvailable commands:%s\n", open_sequence, close_sequence);
   for (index = 0; index < repl->command_count; index++) {
-    (void)nexus_stdio_stdout_write_formatted("  %s%s%s - %s\n", emphasis_open, repl->commands[index].name, emphasis_close,
-                                             repl->commands[index].description != NULL ? repl->commands[index].description : "");
+    (void)nexus_stdio_stdout_write_formatted("  %s%s%s - %s\n", emphasis_open, repl->commands[index].command.name, emphasis_close,
+                                             repl->commands[index].command.description != NULL ? repl->commands[index].command.description : "");
   }
 }
 
@@ -149,24 +219,24 @@ static void control_repl_register_builtin_commands(CRepl *repl) {
   char    *quit_aliases[1];
 
   if (repl->configuration.enable_built_in_help_command == TRUE) {
-    help_aliases[0]     = "?";
-    help_command.name   = "help";
+    help_aliases[0]          = "?";
+    help_command.name        = "help";
     help_command.description = "Show available commands.";
-    help_command.aliases = help_aliases;
+    help_command.aliases     = help_aliases;
     help_command.alias_count = 1;
-    help_command.user_data = repl;
-    help_command.execute = control_repl_builtin_help_execute;
+    help_command.user_data   = repl;
+    help_command.execute     = control_repl_builtin_help_execute;
     control_repl_command_register(repl, help_command);
   }
 
   if (repl->configuration.enable_built_in_quit_command == TRUE) {
-    quit_aliases[0]      = "exit";
-    quit_command.name    = "quit";
+    quit_aliases[0]          = "exit";
+    quit_command.name        = "quit";
     quit_command.description = "Exit the REPL.";
-    quit_command.aliases = quit_aliases;
+    quit_command.aliases     = quit_aliases;
     quit_command.alias_count = 1;
-    quit_command.user_data = repl;
-    quit_command.execute = control_repl_builtin_quit_execute;
+    quit_command.user_data   = repl;
+    quit_command.execute     = control_repl_builtin_quit_execute;
     control_repl_command_register(repl, quit_command);
   }
 }
@@ -204,34 +274,58 @@ CRepl *control_repl_create(CReplConfiguration configuration) {
 }
 
 void control_repl_destroy(CRepl *repl) {
+  uint32 command_index;
+
   if (repl == NULL) {
     return;
   }
 
   if (repl->commands != NULL) {
+    for (command_index = 0; command_index < repl->command_count; command_index++) {
+      control_repl_stored_command_aliases_free(&repl->commands[command_index]);
+    }
+
     free(repl->commands);
     repl->commands = NULL;
   }
 
+  repl->command_count    = 0;
+  repl->command_capacity = 0;
   free(repl);
 }
 
 void control_repl_command_register(CRepl *repl, CCommand command) {
+  CReplStoredCommand *stored_command;
+
   if (repl == NULL || command.name == NULL || command.execute == NULL) {
     return;
   }
 
   if (repl->commands == NULL) {
     repl->command_capacity = CONTROL_REPL_COMMAND_INITIAL_CAPACITY;
-    repl->commands         = (CCommand *)malloc((size_t)repl->command_capacity * NEXUS_SIZEOF(CCommand));
-    NEXUS_ASSERT_DEBUG(repl->commands != NULL);
+    repl->commands         = (CReplStoredCommand *)calloc((size_t)repl->command_capacity, NEXUS_SIZEOF(CReplStoredCommand));
+    if (repl->commands == NULL) {
+      return;
+    }
   } else if (repl->command_count >= repl->command_capacity) {
-    repl->command_capacity += CONTROL_REPL_COMMAND_INITIAL_CAPACITY;
-    repl->commands = (CCommand *)realloc(repl->commands, (size_t)repl->command_capacity * NEXUS_SIZEOF(CCommand));
-    NEXUS_ASSERT_DEBUG(repl->commands != NULL);
+    CReplStoredCommand *resized_commands;
+    uint32              new_capacity;
+
+    new_capacity      = repl->command_capacity + CONTROL_REPL_COMMAND_INITIAL_CAPACITY;
+    resized_commands  = (CReplStoredCommand *)realloc(repl->commands, (size_t)new_capacity * NEXUS_SIZEOF(CReplStoredCommand));
+    if (resized_commands == NULL) {
+      return;
+    }
+
+    repl->commands         = resized_commands;
+    repl->command_capacity = new_capacity;
   }
 
-  repl->commands[repl->command_count] = command;
+  stored_command = &repl->commands[repl->command_count];
+  if (control_repl_stored_command_aliases_store(stored_command, &command) == FALSE) {
+    return;
+  }
+
   repl->command_count++;
 }
 
@@ -303,8 +397,8 @@ void control_repl_run(CRepl *repl) {
     command_token[control_repl_first_space_index(command_token)] = '\0';
 
     for (index = 0; index < repl->command_count; index++) {
-      if (control_repl_command_matches(&repl->commands[index], command_token) == TRUE) {
-        repl->commands[index].execute(repl->commands[index].user_data, input_line);
+      if (control_repl_command_matches(&repl->commands[index].command, command_token) == TRUE) {
+        repl->commands[index].command.execute(repl->commands[index].command.user_data, input_line);
         break;
       }
     }
