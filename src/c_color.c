@@ -75,15 +75,23 @@ void control_color_style_format_open(char *buffer, uint_large buffer_max_length,
   {
     NexusStringFormatResult format_result;
 
-    if (style->truecolor_background.alpha != 0) {
+    if (style->truecolor_foreground.alpha != 0 && style->truecolor_background.alpha != 0) {
       format_result = nexus_strings_string_format_with_truncation(buffer, buffer_max_length, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm",
                                                                   (int)style->truecolor_foreground.red, (int)style->truecolor_foreground.green,
                                                                   (int)style->truecolor_foreground.blue, (int)style->truecolor_background.red,
                                                                   (int)style->truecolor_background.green, (int)style->truecolor_background.blue);
-    } else {
+    } else if (style->truecolor_foreground.alpha != 0) {
       format_result =
           nexus_strings_string_format_with_truncation(buffer, buffer_max_length, "\x1b[38;2;%d;%d;%dm", (int)style->truecolor_foreground.red,
                                                       (int)style->truecolor_foreground.green, (int)style->truecolor_foreground.blue);
+    } else if (style->truecolor_background.alpha != 0) {
+      format_result = nexus_strings_string_format_with_truncation(buffer, buffer_max_length, "\x1b[48;2;%d;%d;%dm",
+                                                                  (int)style->truecolor_background.red,
+                                                                  (int)style->truecolor_background.green,
+                                                                  (int)style->truecolor_background.blue);
+    } else {
+      buffer[0] = '\0';
+      return;
     }
     if (format_result.success == FALSE) {
       buffer[0] = '\0';
