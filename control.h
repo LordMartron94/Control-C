@@ -31,12 +31,15 @@ typedef enum CColorMode {
 /*
 CColorStyle stores both ANSI and truecolor representations for a single rendered element.
 
-Each palette entry must provide values for both modes so callers can configure colors once.
+Each palette entry provides foreground values and may optionally provide a background.
+A zero ANSI background or transparent truecolor background leaves the background unchanged.
 Control selects the active representation from the detected CColorMode.
 */
 typedef struct CColorStyle {
   uint8           ansi_foreground;
   NexusColorRGBA8 truecolor_foreground;
+  uint8           ansi_background;
+  NexusColorRGBA8 truecolor_background;
 } CColorStyle;
 
 /*
@@ -122,10 +125,10 @@ typedef struct CRepl CRepl;
 CReplConfiguration configures REPL behavior and default rendering.
 */
 typedef struct CReplConfiguration {
-  const char   *prompt;
-  CReplPalette  palette;
-  boolean       enable_built_in_help_command;
-  boolean       enable_built_in_quit_command;
+  const char  *prompt;
+  CReplPalette palette;
+  boolean      enable_built_in_help_command;
+  boolean      enable_built_in_quit_command;
 } CReplConfiguration;
 
 /*
